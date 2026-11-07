@@ -36,10 +36,11 @@ namespace vsgOcean
     /// frame or a presentation script - that the user can still look around
     /// in:
     ///
-    /// - setProgrammaticView() takes over whenever the driven view actually
-    ///   moves (a new target, a smooth transition), resetting the manual
-    ///   offset; a view that is merely re-published unchanged (the usual
-    ///   constant TF stream) leaves the manual offset in place
+    /// - setProgrammaticView() drives the camera continuously: the manual
+    ///   offset COMPOSES on the live view, so a frame that moves every update
+    ///   (a robot on tf) keeps the user's look-around; only a JUMP between
+    ///   consecutive updates (a different target, a scripted cut) resets the
+    ///   offset
     /// - drag (any button) yaws / pitches the view about the eye; the wheel
     ///   dollies along the view direction
     /// - Space resets to the programmatic view, undoing every manual change

@@ -28,9 +28,11 @@ SOFTWARE.
 
 namespace
 {
-    // views re-published without a real move jitter in the last digits: only a
-    // move beyond this resets the manual offset
-    constexpr double moveEpsilon{1e-4};
+    // a consecutive-update eye jump beyond this resets the manual offset (a
+    // target change or a scripted cut - continuous tracking stays below it)
+    constexpr double jumpEpsilon{0.5};
+    // same for the view direction, in chord length (about 20 degrees)
+    constexpr double swingEpsilon{0.35};
 }
 
 namespace vsgOcean
@@ -47,8 +49,15 @@ namespace vsgOcean
         const vsg::dvec3 direction{vsg::normalize(center - eye)};
         const double distance{vsg::length(center - eye)};
 
-        const bool moved{!hasView_ || vsg::length(eye - eye_) > moveEpsilon
-                             || vsg::length(direction - direction_) > moveEpsilon};
+        // A programmatic view that CONTINUOUSLY follows a moving frame (a robot
+        // riding tf) leaves the manual offset alone - the offset composes on
+        // the live view, and resetting on mere motion wiped every drag within
+        // one update of the tracking stream. Only a JUMP between consecutive
+        // updates (a different target, a scripted cut) resets the offset: a
+        // tracking stream moves centimetres per update, a cut moves metres or
+        // swings the direction hard
+        const bool jumped{hasView_ && (vsg::length(eye - eye_) > jumpEpsilon
+                                         || vsg::length(direction - direction_) > swingEpsilon)};
 
         eye_ = eye;
         up_ = up;
@@ -56,8 +65,7 @@ namespace vsgOcean
         distance_ = distance;
         hasView_ = true;
 
-        // a real move of the driven view takes over: back to it, offsets cleared
-        if (moved) reset();
+        if (jumped) reset();
     }
 
     void CameraFrame::addLookAround(double yaw, double pitch)
