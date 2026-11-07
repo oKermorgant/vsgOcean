@@ -24,6 +24,7 @@ SOFTWARE.
 
 #include <vsgOcean/scene/CameraStreams.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace vsgOcean
@@ -45,16 +46,30 @@ namespace vsgOcean
         return vsg::degrees(2.0 * std::atan(std::tan(info.horizontalFov * 0.5) / aspect));
     }
 
+    std::vector<vsg::ref_ptr<vsg::RenderGraph>> CameraStreams::claimNewRenderGraphs()
+    {
+        std::vector<vsg::ref_ptr<vsg::RenderGraph>> claimed(renderGraphs_.begin() + static_cast<std::ptrdiff_t>(claimed_),
+                                                            renderGraphs_.end());
+        claimed_ = renderGraphs_.size();
+        return claimed;
+    }
+
     bool CameraStreams::sync()
     {
         if (!scene_) return false;
         const auto discovered = scene_->cameras();
         if (discovered.size() == streams_.size()) return false;
 
-        // one pipeline per new camera, with the intrinsics its model declares
-        while (streams_.size() < discovered.size())
+        // one pipeline per NEW camera, with the intrinsics its model declares.
+        // The discovery is RE-SORTED at every call (it follows the model-tree
+        // order), so growth matches by MOUNT FRAME NAME, never by index - the
+        // models attach in any order and a late model must extend, not re-slice,
+        // the stream set
+        for (const auto& info : discovered)
         {
-            const auto& info = discovered[streams_.size()];
+            const auto seen = std::find_if(streams_.begin(), streams_.end(),
+                                           [&info](const Stream& stream) { return stream.info.frameName == info.frameName; });
+            if (seen != streams_.end()) continue;
             const VkExtent2D extent{info.width, info.height};
             auto camera = vsg::Camera::create(vsg::Perspective::create(verticalFovDegrees(info), 
                                                                        static_cast<double>(info.width) / static_cast<double>(info.height),
@@ -72,13 +87,10 @@ namespace vsgOcean
         return true;
     }
 
-    bool CameraStreams::update(int onlyEnabled)
+    void CameraStreams::update()
     {
-        bool anyActive = false;
-        for (size_t i = 0; i < streams_.size(); ++i)
+        for (auto& stream : streams_)
         {
-            auto& stream = streams_[i];
-
             // ride the declared mount frame: eye at the frame's origin, looking
             // ahead along its +X (the 8 m look-ahead is the one assumption of
             // a vehicle camera view)
@@ -91,15 +103,16 @@ namespace vsgOcean
                 lookAt->center = position + ahead * lookAhead;
             }
 
-            // only the enabled camera renders; the refresh is cheap and keeps
-            // the state current, so a re-enabled preview is right on the first
-            // frame
-            const bool active = onlyEnabled >= 0 && static_cast<size_t>(onlyEnabled) == i;
-            stream.pipeline->setEnabled(active);
+            // the refresh is cheap and keeps the state current, so an enabled
+            // camera is right on its first rendered frame
             stream.pipeline->update(scene_, stream.pipeline->camera());
-            anyActive = anyActive || active;
         }
-        return anyActive;
+    }
+
+    void CameraStreams::setOnlyEnabled(int index)
+    {
+        for (size_t i = 0; i < streams_.size(); ++i)
+            streams_[i].pipeline->setEnabled(index >= 0 && static_cast<size_t>(index) == i);
     }
 
     std::vector<std::pair<std::string, vsg::ref_ptr<vsg::ImageView>>> CameraStreams::views() const

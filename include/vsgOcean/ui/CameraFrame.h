@@ -84,6 +84,10 @@ namespace vsgOcean
         /// back to the programmatic view (also bound to the Space key)
         void reset();
 
+        /// stop driving: the programmatic view goes away (the free camera
+        /// controllers take over) until setProgrammaticView is called again
+        void release() { hasView_ = false; }
+
         // event handling (visited by vsg::Viewer::handleEvents)
         void apply(vsg::ButtonPressEvent& event) override;
         void apply(vsg::ButtonReleaseEvent& event) override;
