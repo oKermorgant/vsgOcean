@@ -24,6 +24,9 @@ SOFTWARE.
 
 #include <vsgOcean/scene/CameraStreams.h>
 
+#include <vsg/app/CommandGraph.h>
+#include <vsg/app/Viewer.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -84,6 +87,17 @@ namespace vsgOcean
                 renderGraphs_.push_back(graph);
             streams_.push_back(std::move(stream));
         }
+        return true;
+    }
+
+    bool CameraStreams::sync(vsg::Viewer& viewer, vsg::CommandGraph& commandGraph)
+    {
+        const auto grew{sync()};
+        if (!grew) return false;
+
+        for (const auto& graph : claimNewRenderGraphs())
+            commandGraph.children.insert(commandGraph.children.end() - 1, graph);
+        if (!viewer.compile()) vsg::warn("vsgOcean::CameraStreams::sync - the recompile with the camera pipelines failed");
         return true;
     }
 

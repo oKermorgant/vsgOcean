@@ -109,8 +109,21 @@ namespace vsgOcean
         void setLightGroupIntensity(const std::string& groupName, double factor);
 
         /// Add a model to the scene, attached to the named parent model
-        /// (empty, or "world", means the world model).
+        /// (empty, or "world", means the world model). Attach-only: for hosts
+        /// that build the whole scene before their viewer compiles.
         void addModel(const vsg::ref_ptr<Model>& model, const std::string& parentModelName = "");
+
+        /// The LIVE-SCENE attach: adds a model to a scene that already renders.
+        /// The model is compiled for the host's current views, and the viewer
+        /// is FULLY recompiled - the step a plain compile misses: a compiled
+        /// subgraph carries pipeline implementations per VIEW (the window's
+        /// view first), and every camera pipeline renders the same scene graph
+        /// as ANOTHER view: a model that never compiled for a camera's view
+        /// gets recorded past its implementations when that camera runs -
+        /// SIGSEGV inside the Vulkan driver. The full compile is idempotent on
+        /// the already-compiled state, so bursts of models stay cheap. An
+        /// uncompilable model is warned about and skipped.
+        void addModel(const vsg::ref_ptr<Model>& model, vsg::Viewer& viewer, const std::string& parentModelName = "");
 
         /// Set the pose of a named frame in any model of the tree (see Model::setPose).
         void setPose(const std::string& frameName, const vsg::dmat4& pose, const std::string& parentFrameName = "");

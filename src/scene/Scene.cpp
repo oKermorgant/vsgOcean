@@ -13,8 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <vsgOcean/scene/Scene.h>
 #include <vsgOcean/core/EnvironmentFile.h>
 #include <vsgOcean/scene/RenderTarget.h>
-#include <vsg/utils/LineSegmentIntersector.h>
 #include <vsgOcean/scene/RenderPipeline.h>
+#include <vsg/app/Viewer.h>
+#include <vsg/utils/LineSegmentIntersector.h>
 #include <vsgOcean/ui/Hud.h>
 #include <vsgOcean/scene/Underwater.h>
 #include <vsgOcean/semantic/SemanticOverlay.h>
@@ -201,6 +202,25 @@ namespace vsgOcean
         std::vector<CameraSensor> cameras;
         collectCameras(world_, cameras);
         return cameras;
+    }
+
+    void Scene::addModel(const vsg::ref_ptr<Model>& model, vsg::Viewer& viewer,
+                        const std::string& parentModelName)
+    {
+        // compile the model alone first: attaches with the window-view state
+        // ready, and gives a per-model result to report on
+        const auto result{viewer.compileManager ? viewer.compileManager->compile(model) : vsg::CompileResult{}};
+        if (!result)
+        {
+            vsg::warn("vsgOcean::Scene::addModel - cannot compile ", model->name, ", it is left out");
+            return;
+        }
+        // integrate the compile's resource requirements (pools, max slots)
+        vsg::updateViewer(viewer, result);
+        addModel(model, parentModelName);
+        // and close the growth: every view the host renders (window AND camera
+        // pipelines already in its command graph) compiles the new subgraph
+        viewer.compile();
     }
 
     void Scene::addModel(const vsg::ref_ptr<Model>& model, const std::string& parentModelName)

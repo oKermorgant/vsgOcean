@@ -64,6 +64,18 @@ namespace vsgOcean
         /// Cheap when nothing changed.
         bool sync();
 
+        /// The LIVE-SCENE sync: grows the set, and when it grew claims the new
+        /// render graphs, inserts them into the host's command graph (right
+        /// before its last child, the window/composite pass) and closes the
+        /// batch with ONE full viewer compile - the step that compiles the
+        /// shared scene graph for the NEW views too (a camera renders it under
+        /// its own view ID; a model compiled alone only carries the window
+        /// view's pipeline implementations - recording one past them is a
+        /// SIGSEGV in the Vulkan driver; Scene::addModel the likewise). Returns
+        /// whether the stream set grew; the host then refreshes its per-stream
+        /// state (topics, previews) from streams().
+        bool sync(vsg::Viewer& viewer, vsg::CommandGraph& commandGraph);
+
         /// Ride each camera's mount frame for this frame (eye at the frame's
         /// origin, looking ahead along its +X by lookAhead) and refresh the
         /// pipelines. The enables are NOT touched (see setOnlyEnabled): a host
