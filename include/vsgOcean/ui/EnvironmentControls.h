@@ -31,12 +31,13 @@ namespace vsgOcean
     public:
         /// key / action pairs of the bindings, rendered by the GUI panel
         using Binding = std::pair<std::string_view, std::string_view>;
-        inline static constexpr std::array<Binding, 13> bindings{{
+        inline static constexpr std::array<Binding, 14> bindings{{
             {"mouse left drag", "Translate the camera"},
             {"mouse right drag", "Orbit the view (stable horizon)"},
             {"mouse wheel", "Dolly in / out"},
             {"H", "Help window on / off"},
-            {"C", "Camera previews on / off"},
+            {"c", "Cycle the sensor camera previews"},
+            {"C", "Hide the camera previews"},
             {"S", "Sky widget on / off"},
             {"O", "Ocean surface widget on / off"},
             {"U", "Underwater widget on / off"},
@@ -57,9 +58,14 @@ namespace vsgOcean
         /// visible in the HUD.
         bool helpVisible = false;
 
-        /// Whether the camera preview widget is visible (the C key). Hidden by default;
-        /// with no camera rendering it only says so.
-        bool camerasVisible = false;
+        /// The active sensor camera preview, cycled by the c key: -1 none visible,
+        /// then each discovered camera in turn (Scene::cameras order). The host
+        /// application sets cameraCount and gates each camera's rendering on the
+        /// index; the capital C resets to none.
+        int cameraIndex = -1;
+        /// How many sensor cameras the c key cycles through (set by the host from
+        /// the discovered cameras).
+        int cameraCount = 0;
 
         /// Whether the sky widget is visible (the S key): sun, day cycle, fog, clouds.
         bool skyVisible = false;

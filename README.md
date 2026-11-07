@@ -52,7 +52,7 @@ The alternative **FFT sea** (`--fft`) synthesises an ECKV unified directional sp
 
 A second, minimal binary lives next to it: **`vsgOcean_tutorial`** (`example/src/tutorial.cpp`) - the smallest complete marine scene in one readable `main`, no command line, no widgets: a window, an SDF scene, a few environment setters, a camera, the render loop, and a boat placed on the waves through `Scene::surfaceHeight` + `setPose` - the seam a simulator plugs into. Start there when you want to use vsgOcean from C++.
 
-The example application renders an islands scene with a surface vehicle (a WAM-V), an ROV (BlueROV2) circling a ship wreck with its dive lamps, and a floating wind turbine — animated in real time on the waves, with the environment fully tunable at runtime. Two sensor cameras (the ROV's nose camera and a boat camera) render to texture and preview in the panel.
+The example application renders an islands scene with a surface vehicle (a WAM-V), an ROV (a BlueROV2) circling a ship wreck with its dive lamps, and a floating wind turbine — animated in real time on the waves, with the environment fully tunable at runtime. The sensor cameras declared by the models (each vehicle's own camera block in its SDF) are discovered at load time and render to texture for the previews.
 
 ```bash
 # every flag is one --help away: capture, diagnostics, every wave and water parameter
@@ -73,7 +73,7 @@ The environment is tuned at runtime through several widgets (`vsgOcean::Environm
 | input | action |
 | --- | --- |
 | Left drag / right drag / wheel | Translate / orbit (stable horizon) / dolly |
-| C | Camera previews on / off (hidden by default; says so when no camera is rendering) |
+| c / C | Cycle the sensor camera previews (one at a time, as discovered in the models) / hide them |
 | H | Help window on / off (the bindings, the model tracking, the live stats) |
 | R | Rendering view: photo, the annotation (each model in the colour of its name), the annotation at 50% over the photo |
 | O | Ocean surface widget on / off (wind, waves) |

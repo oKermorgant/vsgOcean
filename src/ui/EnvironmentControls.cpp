@@ -41,7 +41,17 @@ namespace vsgOcean
             helpVisible = !helpVisible;
             break;
         case vsg::KEY_c:
-            camerasVisible = !camerasVisible;
+            if (keyPress.keyModified == vsg::KEY_C)
+            {
+                // the capital key hides the previews from wherever the cycle is
+                cameraIndex = -1;
+            }
+            else
+            {
+                // lowercase cycles: none -> camera 1 -> ... -> none (the off state
+                // is part of the cycle, so the cameras stay individually reachable)
+                cameraIndex = (cameraIndex + 2) % (cameraCount + 1) - 1;
+            }
             break;
         case vsg::KEY_s:
             skyVisible = !skyVisible;

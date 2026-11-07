@@ -68,11 +68,11 @@ namespace vsgOcean
 
         using CameraTexture = std::pair<std::string, vsg::ref_ptr<LiveGuiTexture>>;
 
-        // the camera preview widget: the render-to-texture views of the sensor
-        // pipelines, independent of the tuning panel (V key)
+        // the camera preview widget: the render-to-texture view of the sensor
+        // camera the [c] cycle has active, independent of the tuning panel
         bool drawCameraWidget(const vsg::ref_ptr<EnvironmentControls>& controls, const std::vector<CameraTexture>& cameras)
         {
-            if (!controls->camerasVisible) return true;
+            if (controls->cameraIndex < 0) return true;
 
             // top right corner, clear of the HUD text in the top left
             const auto& io = ImGui::GetIO();
@@ -80,12 +80,18 @@ namespace vsgOcean
             ImGui::Begin("vsgOcean cameras", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
 
             if (cameras.empty()) ImGui::TextUnformatted("no camera is rendering");
+            if (controls->cameraIndex >= static_cast<int>(cameras.size()))
+                ImGui::TextUnformatted("no camera is rendering");
 
-            for (const auto& [name, texture] : cameras)
+            // the ONE camera the cycle has selected, at its native aspect
+            for (int i = 0; i < static_cast<int>(cameras.size()); ++i)
             {
+                if (i != controls->cameraIndex) continue;
+                const auto& [name, texture] = cameras[i];
                 if (!texture->descriptorSet_) continue; // not compiled yet
+                const auto extent = texture->view_->image->extent;
                 ImGui::TextUnformatted(name.c_str());
-                ImGui::Image(texture->id(), ImVec2(320.0f, 240.0f));
+                ImGui::Image(texture->id(), ImVec2(320.0f, 320.0f * static_cast<float>(extent.height) / static_cast<float>(extent.width)));
             }
 
             ImGui::End();

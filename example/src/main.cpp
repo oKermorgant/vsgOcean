@@ -203,9 +203,29 @@ int main(int argc, char** argv)
         vsgOceanExample::DemoPoses demoPoses;
         demoPoses.capture(*vsg_scene);
 
-        // the sensor pipelines (created in the windowed path below); the demo animation
-        // references their cameras, so they are declared here and stay null in headless
-        vsg::ref_ptr<vsgOcean::RenderPipeline> rovPipeline, boatPipeline;
+        // the sensor cameras the loaded models declare (SDF camera blocks): logged
+        // once, so the discovery is visible - a new camera shows up without touching
+        // the code, a missing one tells you the block did not parse
+        for (const auto& camera : vsg_scene->cameras())
+        {
+            std::cout << "discovered sensor camera " << camera.frameName << " (" << camera.width << "x" << camera.height
+                      << ", hfov " << vsg::degrees(camera.horizontalFov) << " deg, clip " << camera.nearClip << "-" << camera.farClip
+                      << ", topic " << (camera.topic.empty() ? "-" : camera.topic) << ")" << std::endl;
+        }
+
+        // the sensor cameras (created in the windowed path below), one per camera
+        // DISCOVERED in the loaded models (see Scene::cameras): the intrinsics the
+        // model declares, its pipeline, and the annotation pass drawn over its
+        // preview. Declared here because the demo animation references them; the
+        // pipelines stay null in headless
+        struct SensorCamera
+        {
+            vsgOcean::CameraSensor info;
+            vsg::ref_ptr<vsgOcean::RenderPipeline> pipeline;
+            vsg::ref_ptr<vsgOcean::SemanticPass> semantic;
+            vsg::ref_ptr<vsgOcean::SemanticOverlay> semanticOverlay;
+        };
+        std::vector<SensorCamera> sensorCameras;
 
         // the floating turbine's heave state lives in the pose computation header
         // (DemoPoses.h), with the rest of the demo kinematics
@@ -224,34 +244,19 @@ int main(int argc, char** argv)
                 }
             }
 
-            // the boat camera rides on the vehicle's centre line, at the top
-            // of the central pod's mast (~3 m: a lower camera dipped below the
-            // wave crests in a rough sea - the hull roll and pitch do not lift
-            // it enough), looking along the direction of travel: the vehicle's
-            // +X is its heading
-            if (boatPipeline && vsg_scene->model("wamv"))
+            // the sensor cameras ride their model's frame chain: eye at the camera
+            // frame's origin, looking ahead along its +X. The mount and any built-in
+            // tilt are the MODEL's data (the camera block of its SDF) - this demo's
+            // only viewpoint assumption is the 8 m look-ahead distance
+            for (auto& sensor : sensorCameras)
             {
-                if (auto pose = demoPoses.getPose("wamv", *vsg_scene, t))
+                if (vsg::dmat4 world; vsg_scene->frameWorldPose(sensor.info.frameName, world))
                 {
-                    const auto lookAt = boatPipeline->camera()->viewMatrix.cast<vsg::LookAt>();
-                    const vsg::dvec3 position = (*pose) * vsg::dvec3(0.0, 0.0, 0.0);
-                    const vsg::dvec3 travel = vsg::normalize((*pose) * vsg::dvec3(1.0, 0.0, 0.0) - position);
-                    lookAt->eye = position + travel * 0.5 + vsg::dvec3(0.0, 0.0, 3.0);
-                    lookAt->center = lookAt->eye + travel * 8.0 + vsg::dvec3(0.0, 0.0, -0.5);
-                }
-            }
-
-            // the ROV camera is forward-facing, at the vehicle's nose: it looks at
-            // the wreck it circles, without the vehicle in view
-            if (rovPipeline && vsg_scene->model("bluerov2"))
-            {
-                if (auto pose = demoPoses.getPose("bluerov2", *vsg_scene, t))
-                {
-                    auto attitude = *pose;
-                    attitude[3] = vsg::dvec4(0.0, 0.0, 0.0, 1.0); // strip the translation: the rotation only
-                    const auto lookAt = rovPipeline->camera()->viewMatrix.cast<vsg::LookAt>();
-                    lookAt->eye = (*pose) * vsg::dvec3(0.0, 0.0, 0.0) + attitude * vsg::dvec3(0.55, 0.0, 0.15);
-                    lookAt->center = lookAt->eye + (attitude * vsg::dvec3(1.0, 0.0, 0.0)) * 8.0;
+                    const auto lookAt = sensor.pipeline->camera()->viewMatrix.cast<vsg::LookAt>();
+                    const vsg::dvec3 position = world * vsg::dvec3(0.0, 0.0, 0.0);
+                    const vsg::dvec3 ahead = vsg::normalize(world * vsg::dvec3(1.0, 0.0, 0.0) - position);
+                    lookAt->eye = position;
+                    lookAt->center = position + ahead * 8.0;
                 }
             }
 
@@ -437,10 +442,12 @@ int main(int argc, char** argv)
                     }
                 }
 
-                // the ROV circles the wreck nose-first: the "rov" camera sits at
-                // the vehicle's nose (the sensor view); the tracking camera makes
-                // its approach from 45 deg behind the ROV, closing from ~32 to
-                // ~18 m, so the vehicle and the wreck beyond it share the frame
+                // the ROV circles the wreck nose-first. The "rov" showcase rides
+                // the camera its model declares (the same frame the discovered
+                // sensor camera rides - demoFrame has just applied the poses); the
+                // tracking camera (the other showcases) makes its approach from 45
+                // deg behind the ROV, closing from ~32 to ~18 m, so the vehicle and
+                // the wreck beyond it share the frame
                 const auto pose = demoPoses.getPose("bluerov2", *vsg_scene, t);
                 if (pose)
                 {
@@ -448,10 +455,32 @@ int main(int argc, char** argv)
                     const vsg::dvec3 forward = vsg::normalize((*pose) * vsg::dvec3(1.0, 0.0, 0.0) - position);
                     if (settings.showcaseKind == "rov")
                     {
-                        auto attitude = *pose;
-                        attitude[3] = vsg::dvec4(0.0, 0.0, 0.0, 1.0); // the rotation only
-                        eye = position + attitude * vsg::dvec3(0.55, 0.0, 0.15);
-                        center = eye + (attitude * vsg::dvec3(1.0, 0.0, 0.0)) * 8.0;
+                        // the ROV's own camera, wherever its SDF mounts it; fall
+                        // back to the tracking shot when the model declares none
+                        std::string rovCameraFrame; // copied out: cameras() is a temporary
+                        for (const auto& candidate : vsg_scene->cameras())
+                        {
+                            if (candidate.frameName.rfind("bluerov2/", 0) == 0)
+                            {
+                                rovCameraFrame = candidate.frameName;
+                                break;
+                            }
+                        }
+                        bool found = false;
+                        if (vsg::dmat4 world; !rovCameraFrame.empty() && vsg_scene->frameWorldPose(rovCameraFrame, world))
+                        {
+                            eye = world * vsg::dvec3(0.0, 0.0, 0.0);
+                            center = eye + vsg::normalize(world * vsg::dvec3(1.0, 0.0, 0.0) - eye) * 8.0;
+                            found = true;
+                        }
+                        if (!found)
+                        {
+                            const auto c = std::cos(vsg::radians(225.0)), s = std::sin(vsg::radians(225.0));
+                            const vsg::dvec3 behind45 = vsg::normalize(vsg::dvec3(forward.x * c - forward.y * s,
+                                                                                  forward.x * s + forward.y * c, 0.0));
+                            eye = position + behind45 * vsg::mix(30.0, 15.0, ease(t / 24.0)) + vsg::dvec3(0.0, 0.0, 2.0);
+                            center = position + vsg::dvec3(0.0, 0.0, -1.0);
+                        }
                     }
                     else
                     {
@@ -636,28 +665,34 @@ int main(int argc, char** argv)
         }
 
         // runtime UI: the help HUD (key bindings) always visible in a corner, the
-        // environment sliders behind the H key. Two sensor cameras render to texture
-        // - the ROV camera underwater, the boat camera on the surface - displayed as
-        // previews in the panel; actual sensor simulation comes later
-        const VkExtent2D sensorExtent{640, 480};
+        // environment sliders behind the H key. The sensor cameras render to
+        // texture, displayed as previews in the panel; actual sensor simulation
+        // (image topics) comes later
         const auto device = window->getOrCreateDevice();
         const auto colorFormat = window->surfaceFormat().format;
         const auto depthFormat = window->depthFormat();
-        auto makeSensorCamera = [sensorExtent]() {
-            // near 0.3: a vehicle camera has nothing relevant closer than that,
-            // and it clips any own-structure slivers that graze the mount;
-            // far 2 km: the islands must be in frame, not just the near field
-            return vsg::Camera::create(vsg::Perspective::create(60.0, 4.0 / 3.0, 0.3, 2000.0),
-                                       vsg::LookAt::create(vsg::dvec3(0.0, 0.0, 0.0), vsg::dvec3(0.0, 1.0, 0.0), vsg::dvec3(0.0, 0.0, 1.0)),
-                                       vsg::ViewportState::create(sensorExtent));
-        };
 
-        if (vsg_scene->model("bluerov2")) rovPipeline = vsgOcean::RenderPipeline::create(vsg_scene, device, makeSensorCamera(), sensorExtent, colorFormat, depthFormat);
-        if (vsg_scene->model("wamv")) boatPipeline = vsgOcean::RenderPipeline::create(vsg_scene, device, makeSensorCamera(), sensorExtent, colorFormat, depthFormat);
+        // the sensor cameras DISCOVERED in the loaded models: any model declaring
+        // a camera sensor gets one here, with the intrinsics IT declares (fov,
+        // image size, clip planes) - no name to match, no mount to reproduce in
+        // code. The [c] key cycles their previews one at a time
+        for (const auto& info : vsg_scene->cameras())
+        {
+            SensorCamera sensor;
+            sensor.info = info;
+            const VkExtent2D extent{info.width, info.height};
+            auto camera = vsg::Camera::create(vsg::Perspective::create(info.horizontalFov,
+                                                                       static_cast<double>(info.width) / static_cast<double>(info.height),
+                                                                       info.nearClip, info.farClip),
+                                              vsg::LookAt::create(vsg::dvec3(0.0, 0.0, 0.0), vsg::dvec3(0.0, 1.0, 0.0), vsg::dvec3(0.0, 0.0, 1.0)),
+                                              vsg::ViewportState::create(extent));
+            sensor.pipeline = vsgOcean::RenderPipeline::create(vsg_scene, device, camera, extent, colorFormat, depthFormat);
+            sensorCameras.push_back(std::move(sensor));
+        }
+        controls->cameraCount = static_cast<int>(sensorCameras.size()); // the [c] cycle range
 
-        std::vector<std::pair<std::string, vsg::ref_ptr<vsg::ImageView>>> cameraViews;
-        if (rovPipeline) cameraViews.emplace_back("ROV camera (underwater)", rovPipeline->outputView());
-        if (boatPipeline) cameraViews.emplace_back("boat camera (surface)", boatPipeline->outputView());
+        std::vector<std::pair<std::string, vsg::ref_ptr<vsg::ImageView>>> cameraViews; // labelled by frame name
+        for (auto& sensor : sensorCameras) cameraViews.emplace_back(sensor.info.frameName, sensor.pipeline->outputView());
 
         // the semantic annotation pass: the models rendered as per-pixel IDs (the
         // ground truth for dataset generation - capture() reads it back). Built by
@@ -670,18 +705,16 @@ int main(int argc, char** argv)
         // the sensor cameras carry their own annotation: the same semantic pass
         // from their camera, drawn over their composited image, so the R key
         // switches the previews to the semantic view as well
-        std::vector<vsg::ref_ptr<vsgOcean::SemanticPass>> sensorSemantic;
-        std::vector<vsg::ref_ptr<vsgOcean::SemanticOverlay>> sensorSemanticOverlay;
-        for (const auto& pipeline : {rovPipeline, boatPipeline})
+        for (auto& sensor : sensorCameras)
         {
-            auto pass = pipeline ? vsgOcean::SemanticPass::create(vsg_scene, device, pipeline->camera(), sensorExtent) : nullptr;
+            const VkExtent2D extent{sensor.info.width, sensor.info.height};
+            auto pass = vsgOcean::SemanticPass::create(vsg_scene, device, sensor.pipeline->camera(), extent);
             if (pass && pass->modelNames().empty()) pass = {};
             if (pass)
             {
-                auto sensorOverlay = vsgOcean::SemanticOverlay::create(pass, sensorExtent);
-                pipeline->compositeRenderGraph()->addChild(sensorOverlay);
-                sensorSemantic.push_back(pass);
-                sensorSemanticOverlay.push_back(sensorOverlay);
+                sensor.semanticOverlay = vsgOcean::SemanticOverlay::create(pass, extent);
+                sensor.pipeline->compositeRenderGraph()->addChild(sensor.semanticOverlay);
+                sensor.semantic = std::move(pass);
             }
         }
 
@@ -706,13 +739,12 @@ int main(int argc, char** argv)
         // pass (their composited images are sampled by the GUI previews). Their draws
         // are masked out each frame while the previews are off screen (see the loop)
         std::vector<vsg::ref_ptr<vsg::RenderGraph>> sensorGraphs;
-        for (const auto& pass : sensorSemantic) sensorGraphs.push_back(pass->renderGraph());
-        for (const auto& pipeline : {rovPipeline, boatPipeline})
+        for (const auto& sensor : sensorCameras)
         {
-            if (!pipeline) continue;
-            sensorGraphs.push_back(pipeline->sceneRenderGraph());
-            sensorGraphs.push_back(pipeline->surfaceRenderGraph());
-            sensorGraphs.push_back(pipeline->compositeRenderGraph());
+            if (sensor.semantic) sensorGraphs.push_back(sensor.semantic->renderGraph());
+            sensorGraphs.push_back(sensor.pipeline->sceneRenderGraph());
+            sensorGraphs.push_back(sensor.pipeline->surfaceRenderGraph());
+            sensorGraphs.push_back(sensor.pipeline->compositeRenderGraph());
         }
         commandGraph->children.insert(commandGraph->children.end() - 1, sensorGraphs.begin(), sensorGraphs.end());
         viewer->assignRecordAndSubmitTaskAndPresentation({commandGraph});
@@ -818,14 +850,16 @@ int main(int argc, char** argv)
             // refresh the sensor pipelines with their own cameras (each computes its
             // own submersion, so the ROV camera renders underwater). The refresh is
             // cheap and keeps their state current, so a re-shown preview is right in
-            // the first frame; only the expensive scene renders are skipped while
-            // the previews are off screen. The camera widget is INDEPENDENT of the
-            // tuning panel (it sits in the corner, gated by the V key alone)
-            const bool previewsVisible = guiBuilt && controls->camerasVisible;
-            if (rovPipeline) rovPipeline->setEnabled(previewsVisible);
-            if (boatPipeline) boatPipeline->setEnabled(previewsVisible);
-            if (rovPipeline) rovPipeline->update(vsg_scene, rovPipeline->camera().get());
-            if (boatPipeline) boatPipeline->update(vsg_scene, boatPipeline->camera().get());
+            // the first frame; only the expensive scene renders are skipped for the
+            // cameras that are off screen - the [c] cycle shows ONE at a time. The
+            // camera widget is INDEPENDENT of the tuning panel (it sits in the corner)
+            auto activeCamera = static_cast<size_t>(std::max(controls->cameraIndex, 0));
+            if (!guiBuilt || controls->cameraIndex >= static_cast<int>(sensorCameras.size())) activeCamera = sensorCameras.size();
+            for (size_t i = 0; i < sensorCameras.size(); ++i)
+            {
+                sensorCameras[i].pipeline->setEnabled(guiBuilt && i == activeCamera);
+                sensorCameras[i].pipeline->update(vsg_scene, sensorCameras[i].pipeline->camera().get());
+            }
 
             // the semantic annotation view (the R key): the pass renders only
             // while a semantic mode is on, the overlay culls its triangle while
@@ -846,12 +880,13 @@ int main(int argc, char** argv)
             if (controls->semanticMode != 0 && semanticPass) semanticPass->update();
 
             // the sensor cameras' annotation follows the same mode, and renders
-            // only while the previews are on screen (like the sensor pipelines)
-            for (const auto& overlay : sensorSemanticOverlay) overlay->setMode(previewsVisible ? controls->semanticMode : 0);
-            for (const auto& pass : sensorSemantic)
+            // only for the camera the [c] cycle has on screen
+            for (size_t i = 0; i < sensorCameras.size(); ++i)
             {
-                pass->setEnabled(previewsVisible && controls->semanticMode != 0);
-                if (previewsVisible && controls->semanticMode != 0) pass->update();
+                const bool active = guiBuilt && i == activeCamera;
+                if (sensorCameras[i].semanticOverlay) sensorCameras[i].semanticOverlay->setMode(active ? controls->semanticMode : 0);
+                if (sensorCameras[i].semantic) sensorCameras[i].semantic->setEnabled(active && controls->semanticMode != 0);
+                if (active && controls->semanticMode != 0 && sensorCameras[i].semantic) sensorCameras[i].semantic->update();
             }
 
             viewer->recordAndSubmit();
