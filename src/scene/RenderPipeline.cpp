@@ -430,6 +430,176 @@ namespace vsgOcean
         return ok;
     }
 
+    bool RenderPipeline::makeReadbackSlot(ReadbackSlot& slot)
+    {
+        // the one-off capture's resources, made persistent: a staging buffer in
+        // host memory, its pre-recorded command buffer and its fence - created
+        // once, recycled forever (the one-off capture() allocates and frees all
+        // of these on EVERY call, which is what stalled subscribed streams)
+        const auto width = extent_.width;
+        const auto height = extent_.height;
+        if (width == 0 || height == 0 || !outputImage_) return false;
+        const VkDeviceSize bufferSize = VkDeviceSize(width) * height * 4;
+        const auto family = graphicsQueueFamily(device_);
+        const VkDevice vkDevice = *device_;
+
+        auto bufferInfo = VkBufferCreateInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bufferInfo.size = bufferSize;
+        bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (vkCreateBuffer(vkDevice, &bufferInfo, nullptr, &slot.buffer) != VK_SUCCESS) return false;
+
+        VkMemoryRequirements requirements{};
+        vkGetBufferMemoryRequirements(vkDevice, slot.buffer, &requirements);
+        VkPhysicalDeviceMemoryProperties memoryProperties{};
+        vkGetPhysicalDeviceMemoryProperties(*device_->getPhysicalDevice(), &memoryProperties);
+        uint32_t memoryType = 0;
+        for (; memoryType < memoryProperties.memoryTypeCount; ++memoryType)
+        {
+            if ((requirements.memoryTypeBits & (1u << memoryType)) && (memoryProperties.memoryTypes[memoryType].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && (memoryProperties.memoryTypes[memoryType].propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) break;
+        }
+        if (memoryType == memoryProperties.memoryTypeCount)
+        {
+            vkDestroyBuffer(vkDevice, slot.buffer, nullptr);
+            return false;
+        }
+        auto memoryInfo = VkMemoryAllocateInfo{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        memoryInfo.allocationSize = requirements.size;
+        memoryInfo.memoryTypeIndex = memoryType;
+        if (vkAllocateMemory(vkDevice, &memoryInfo, nullptr, &slot.memory) != VK_SUCCESS)
+        {
+            vkDestroyBuffer(vkDevice, slot.buffer, nullptr);
+            return false;
+        }
+        vkBindBufferMemory(vkDevice, slot.buffer, slot.memory, 0);
+        slot.size = bufferSize;
+
+        auto poolInfo = VkCommandPoolCreateInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        poolInfo.queueFamilyIndex = family;
+        if (vkCreateCommandPool(vkDevice, &poolInfo, nullptr, &slot.pool) != VK_SUCCESS) return false;
+
+        auto commandInfo = VkCommandBufferAllocateInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        commandInfo.commandPool = slot.pool;
+        commandInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        commandInfo.commandBufferCount = 1;
+        if (vkAllocateCommandBuffers(vkDevice, &commandInfo, &slot.command) != VK_SUCCESS) return false;
+
+        const VkImage vkImage = outputImage_->vk(0);
+        // NOT one-time submit: the pre-recorded command re-submits forever (a
+        // primary command buffer returns to the executable state after each
+        // submission; the busy flag keeps the submissions from overlapping)
+        auto beginInfo = VkCommandBufferBeginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        vkBeginCommandBuffer(slot.command, &beginInfo);
+
+        auto toTransferSrc = VkImageMemoryBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        toTransferSrc.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+        toTransferSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        toTransferSrc.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        toTransferSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        toTransferSrc.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toTransferSrc.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toTransferSrc.image = vkImage;
+        toTransferSrc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(slot.command, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toTransferSrc);
+
+        auto region = VkBufferImageCopy{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {width, height, 1};
+        vkCmdCopyImageToBuffer(slot.command, vkImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slot.buffer, 1, &region);
+
+        auto toShaderRead = VkImageMemoryBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        toShaderRead.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        toShaderRead.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        toShaderRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        toShaderRead.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        toShaderRead.image = vkImage;
+        toShaderRead.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(slot.command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &toShaderRead);
+
+        vkEndCommandBuffer(slot.command);
+
+        auto fenceInfo = VkFenceCreateInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        if (vkCreateFence(vkDevice, &fenceInfo, nullptr, &slot.fence) != VK_SUCCESS) return false;
+
+        slot.valid = true;
+        return true;
+    }
+
+    int RenderPipeline::submitReadback()
+    {
+        std::lock_guard<std::mutex> guard(readbackMutex_);
+        if (!outputImage_ || extent_.width == 0 || extent_.height == 0) return -1;
+
+        if (readbackSlots_.empty())
+        {
+            readbackSlots_.resize(3);
+            for (auto& slot : readbackSlots_)
+                if (!makeReadbackSlot(slot)) return -1;
+        }
+
+        // walk the ring for a slot whose previous readout is done; NEVER WAIT -
+        // a subscriber slower than the ring drops frames (the sensor contract)
+        for (size_t attempt = 0; attempt < readbackSlots_.size(); ++attempt)
+        {
+            const auto index = (readbackNext_ + attempt) % readbackSlots_.size();
+            auto& slot = readbackSlots_[index];
+            if (slot.busy) continue;
+
+            const VkDevice vkDevice = *device_;
+            const auto queue = device_->getQueue(graphicsQueueFamily(device_));
+            auto submitInfo = VkSubmitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            submitInfo.commandBufferCount = 1;
+            submitInfo.pCommandBuffers = &slot.command;
+            if (vkQueueSubmit(*queue, 1, &submitInfo, slot.fence) != VK_SUCCESS) return -1;
+            slot.busy = true;
+            readbackNext_ = (index + 1) % readbackSlots_.size();
+            return static_cast<int>(index);
+        }
+        return -1;
+    }
+
+    bool RenderPipeline::readback(int index, Capture& image)
+    {
+        if (index < 0 || static_cast<size_t>(index) >= readbackSlots_.size()) return false;
+        ReadbackSlot& slot = readbackSlots_[static_cast<size_t>(index)];
+
+        auto swapRedBlue = false;
+        switch (colorFormat_)
+        {
+        case VK_FORMAT_R8G8B8A8_UNORM:
+        case VK_FORMAT_R8G8B8A8_SRGB:
+            break;
+        case VK_FORMAT_B8G8R8A8_UNORM:
+        case VK_FORMAT_B8G8R8A8_SRGB:
+            swapRedBlue = true;
+            break;
+        default:
+            return false;
+        }
+
+        const VkDevice vkDevice = *device_;
+        auto ok = vkWaitForFences(vkDevice, 1, &slot.fence, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
+        if (ok) ok = vkResetFences(vkDevice, 1, &slot.fence) == VK_SUCCESS;
+        if (ok)
+        {
+            void* mapped = nullptr;
+            ok = vkMapMemory(vkDevice, slot.memory, 0, slot.size, 0, &mapped) == VK_SUCCESS;
+            if (ok)
+            {
+                image.width = extent_.width;
+                image.height = extent_.height;
+                image.rgba.assign(static_cast<const uint8_t*>(mapped), static_cast<const uint8_t*>(mapped) + slot.size);
+                if (swapRedBlue)
+                {
+                    for (size_t i = 0; i < image.rgba.size(); i += 4) std::swap(image.rgba[i], image.rgba[i + 2]);
+                }
+                vkUnmapMemory(vkDevice, slot.memory);
+            }
+        }
+        { std::lock_guard<std::mutex> guard(readbackMutex_); slot.busy = false; }
+        return ok;
+    }
+
     bool RenderPipeline::writeScreenshot(const vsg::Path& filename) const
     {
         Capture image;

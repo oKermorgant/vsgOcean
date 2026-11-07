@@ -66,9 +66,13 @@ namespace vsgOcean
 
         /// Ride each camera's mount frame for this frame (eye at the frame's
         /// origin, looking ahead along its +X by lookAhead) and refresh the
-        /// pipelines. Only the given index renders; a negative index disables
-        /// every camera. Returns whether anything renders.
-        bool update(int onlyEnabled);
+        /// pipelines. The enables are NOT touched (see setOnlyEnabled): a host
+        /// may render every camera, e.g. to publish image topics.
+        void update();
+
+        /// The [c]-cycle render gate: only the given index renders; a negative
+        /// index disables every camera. Use every frame for the gated style.
+        void setOnlyEnabled(int index);
 
         /// The streams, in discovery order.
         const std::vector<Stream>& streams() const { return streams_; }
@@ -76,8 +80,16 @@ namespace vsgOcean
 
         /// The render graphs of every camera's pipeline (scene, surface and
         /// composite per camera), to insert into the application's command
-        /// graph before its window/composite pass.
+        /// graph before its window/composite pass - for hosts that sync once,
+        /// before their command graph exists.
         const std::vector<vsg::ref_ptr<vsg::RenderGraph>>& renderGraphs() const { return renderGraphs_; }
+
+        /// The render graphs grown since the previous claim: a host whose models
+        /// attach asynchronously claims them after each sync() that returns true
+        /// and inserts them into its command graph (anywhere before its
+        /// window/composite pass - the per-camera order scene, surface,
+        /// composite is kept).
+        [[nodiscard]] std::vector<vsg::ref_ptr<vsg::RenderGraph>> claimNewRenderGraphs();
 
         /// The composited views for the GUI preview panel, labelled by the
         /// cameras' mount frame names.
@@ -86,6 +98,14 @@ namespace vsgOcean
         /// Capture the composited image of the pipeline of the given mount
         /// frame (a readback at render time - the host owns the frame timing).
         [[nodiscard]] bool capture(const std::string& frameName, RenderPipeline::Capture& image) const;
+
+        /// The ASYNCHRONOUS readback for streaming hosts: submitReadback() queues
+        /// the copy and returns the pipeline's slot index without waiting (-1:
+        /// every slot in flight, drop the frame); readback() waits that slot,
+        /// copies the pixels and recycles it - call it from a worker thread, at
+        /// the stream's own pace, so the render loop never blocks on subscribers
+        [[nodiscard]] int submitReadback(const std::string& frameName);
+        bool readback(const std::string& frameName, int slot, RenderPipeline::Capture& image);
 
         /// The look-ahead distance of the camera ride [m] - the one
         /// application-level assumption of a vehicle camera view.
@@ -101,5 +121,6 @@ namespace vsgOcean
 
         std::vector<Stream> streams_;
         std::vector<vsg::ref_ptr<vsg::RenderGraph>> renderGraphs_;
+        size_t claimed_ = 0; // render graphs already handed out
     };
 }

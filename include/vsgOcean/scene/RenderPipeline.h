@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 </editor-fold> */
 
+#include <mutex>
 #include <vector>
 #include <vsgOcean/scene/PresentPass.h>
 #include <vsgOcean/scene/RenderTarget.h>
@@ -83,6 +84,32 @@ namespace vsgOcean
         /// being recorded). False when the capture failed.
         [[nodiscard]] bool capture(Capture& image) const;
 
+        /// The ASYNCHRONOUS readback, for a per-frame stream: submitReadback()
+        /// records the copy on the graphics queue and returns a slot index
+        /// IMMEDIATELY (the render thread never waits; -1 = every slot is still
+        /// in flight, drop the frame); readback(slot) waits that slot's fence,
+        /// copies the pixels out and recycles the slot - call it from a worker
+        /// thread, at the stream's own pace. The slots are a small persistent
+        /// ring (no per-capture buffer allocations, unlike the one-off capture).
+        [[nodiscard]] int submitReadback();
+        [[nodiscard]] bool readback(int slot, Capture& image);
+
+    protected:
+        /// one recycling readback slot: a staging buffer + its command + fence
+        struct ReadbackSlot
+        {
+            VkBuffer buffer = VK_NULL_HANDLE;
+            VkDeviceMemory memory = VK_NULL_HANDLE;
+            VkDeviceSize size = 0;
+            VkCommandPool pool = VK_NULL_HANDLE;
+            VkCommandBuffer command = VK_NULL_HANDLE;
+            VkFence fence = VK_NULL_HANDLE;
+            bool valid = false;   // the allocations exist
+            bool busy = false;    // submitted, not yet read back out
+        };
+        bool makeReadbackSlot(ReadbackSlot& slot);
+
+    public:
         /// Write the composited image to a PNG file. Runs a one-off transfer on the
         /// graphics queue, so call it outside of frame rendering (e.g. after the last
         /// present). False when the capture or the write failed.
@@ -107,6 +134,12 @@ namespace vsgOcean
         void setEnabled(bool enabled);
 
     protected:
+        /// the persistent readback ring (guarded: submits on the render thread,
+        /// readouts on a streaming worker thread)
+        mutable std::mutex readbackMutex_;
+        std::vector<ReadbackSlot> readbackSlots_;
+        size_t readbackNext_ = 0;
+
         void buildScenePass(const vsg::vec4& clearColor);
         void createOutputImage(VkExtent2D extent);
         void buildCompositePass();

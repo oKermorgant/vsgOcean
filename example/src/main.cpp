@@ -812,11 +812,11 @@ int main(int argc, char** argv)
             // demo: update the model poses and the link poses for this frame
             demoFrame(t);
 
-            // the camera pipelines refresh rides their mounts in demoFrame; here
-            // only the render gate: the [c] cycle shows ONE preview at a time and
-            // none while the GUI is absent. The camera widget is INDEPENDENT of
-            // the tuning panel (it sits in the corner)
-            sensorCameras->update(guiBuilt ? controls->cameraIndex : -1);
+            // the cameras ride their mounts every frame; the render gate makes
+            // the [c] cycle show ONE preview at a time, none while the GUI is
+            // absent. The camera widget is INDEPENDENT of the tuning panel
+            sensorCameras->update();
+            sensorCameras->setOnlyEnabled(guiBuilt ? controls->cameraIndex : -1);
 
             // the semantic annotation view (the R key): the pass renders only
             // while a semantic mode is on, the overlay culls its triangle while

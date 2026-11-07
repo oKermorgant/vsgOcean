@@ -132,4 +132,24 @@ namespace vsgOcean
         }
         return false;
     }
+
+    int CameraStreams::submitReadback(const std::string& frameName)
+    {
+        for (auto& stream : streams_)
+        {
+            if (stream.info.frameName != frameName) continue;
+            return stream.pipeline->submitReadback();
+        }
+        return -1;
+    }
+
+    bool CameraStreams::readback(const std::string& frameName, int slot, RenderPipeline::Capture& image)
+    {
+        for (auto& stream : streams_)
+        {
+            if (stream.info.frameName != frameName) continue;
+            return stream.pipeline->readback(slot, image);
+        }
+        return false;
+    }
 }
