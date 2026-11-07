@@ -14,10 +14,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #include <vsgOcean/core/Export.h>
 #include <vsgOcean/core/Frame.h>
+#include <vsgOcean/core/CameraSensor.h>
 
 #include <map>
-#include <vector>
 #include <string>
+#include <vector>
 
 namespace vsgOcean
 {
@@ -68,12 +69,20 @@ namespace vsgOcean
         /// model's world pose. Returns false when the frame is unknown.
         [[nodiscard]] bool frameWorldPose(const std::string& frameName, const vsg::dmat4& worldOfModel, vsg::dmat4& pose) const;
 
+        /// Register a camera sensor declared by this model (its SDF sensor block, or
+        /// its URDF gazebo tag). The camera rides the registered frame named
+        /// CameraSensor::frameName; nothing is attached to the scene graph here.
+        void addCamera(const CameraSensor& camera);
+        /// Camera sensors of this model (submodels not included).
+        [[nodiscard]] const std::vector<CameraSensor>& cameras() const { return cameras_; }
+
     protected:
         /// matrix of a frame relative to this model's base frame, climbing its parent frames
         [[nodiscard]] bool frameChain(const std::string& frameName, vsg::dmat4& chain) const;
         std::map<std::string, vsg::ref_ptr<Frame>> frames_;
         std::map<std::string, std::string> frameParents_;
         std::map<std::string, vsg::ref_ptr<Model>> models_;
+        std::vector<CameraSensor> cameras_;
         std::string parentName_;
     };
 }

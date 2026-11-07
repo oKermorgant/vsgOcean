@@ -181,6 +181,28 @@ namespace vsgOcean
         return world_->frame(frameName);
     }
 
+    namespace
+    {
+        // gather a model tree's camera sensors in depth-first model order
+        void collectCameras(const vsg::ref_ptr<Model>& model, std::vector<CameraSensor>& out)
+        {
+            if (!model) return;
+            out.insert(out.end(), model->cameras().begin(), model->cameras().end());
+            for (const auto& [name, submodel] : model->models())
+            {
+                (void)name;
+                collectCameras(submodel, out);
+            }
+        }
+    }
+
+    std::vector<CameraSensor> Scene::cameras() const
+    {
+        std::vector<CameraSensor> cameras;
+        collectCameras(world_, cameras);
+        return cameras;
+    }
+
     void Scene::addModel(const vsg::ref_ptr<Model>& model, const std::string& parentModelName)
     {
         if (!model) return;

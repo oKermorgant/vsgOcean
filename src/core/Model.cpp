@@ -154,4 +154,14 @@ namespace vsgOcean
         chain = frames_.at(frameName)->matrix * parentChain;
         return true;
     }
+
+    void Model::addCamera(const CameraSensor& camera)
+    {
+        if (camera.frameName.empty())
+        {
+            vsg::warn("vsgOcean::Model::addCamera - no mount frame, model ", name);
+            return;
+        }
+        cameras_.push_back(camera);
+    }
 }

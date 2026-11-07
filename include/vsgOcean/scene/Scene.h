@@ -49,6 +49,12 @@ namespace vsgOcean
         /// Look up a frame by name anywhere in the model tree (see Model::frame).
         [[nodiscard]] vsg::ref_ptr<Frame> frame(const std::string& frameName) const;
 
+        /// Camera sensors discovered in the models (see Model::addCamera / the
+        /// CameraSensor struct): this model tree's cameras, in model-tree order, one
+        /// entry per declared sensor. Any model carrying a camera sensor is listed -
+        /// the discovery is not name-based, applications do not hard-code mounts.
+        [[nodiscard]] std::vector<CameraSensor> cameras() const;
+
         /// A scene lamp with its SDF ceiling and the runtime factor below it:
         /// update() writes ceiling * factor into the vsg light each frame, so the
         /// model shading and the collected lamp lights (the volumetric cones,

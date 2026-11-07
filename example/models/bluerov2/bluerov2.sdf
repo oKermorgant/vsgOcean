@@ -199,8 +199,8 @@
           <iyy>0.001</iyy><iyz>0</iyz><izz>0.001</izz>
         </inertia>
       </inertial>
-      <sensor name="camera" type="camera">
-        <override_frame_id>bluerov2/camera_optical</override_frame_id>
+    <sensor name="camera" type="camera">
+      <frame_id>bluerov2/camera_optical</frame_id>
       <camera>
         <horizontal_fov>1.047</horizontal_fov>
         <image>

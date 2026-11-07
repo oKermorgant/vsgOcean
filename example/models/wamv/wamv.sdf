@@ -5,7 +5,9 @@
      frames animated by the example are left_engine_link / right_engine_link and
      their propeller children. The engine link poses are the upstream VRX /
      asv_wave_sim values (devel/asv_wave_sim gz-waves-models): the pods sit at
-     the stern, their propellers in the water. -->
+     the stern, their propellers in the water. The forward camera is modelled here
+     (mount, viewing pose, intrinsics): the example discovers it and derives its
+     sensor view from this frame - the mount is model data, not example code. -->
 <sdf version="1.9">
   <model name="wamv">
     <link name="wamv/base_link">
@@ -46,6 +48,40 @@
           <mesh><uri>mesh/propeller.glb</uri></mesh>
         </geometry>
       </visual>
+    </link>
+    <!-- the forward camera: on the centre line at the top of the central pod's
+         mast, ~3 m above the hull origin (a lower camera dipped below the wave
+         crests in a rough sea), aimed along the direction of travel (+X) with a
+         slight downward tilt (0.5 m over 8 m, atan(0.0625) rad) so the near water
+         carries the frame. The intrinsics: 60 deg fov, 4:3, near 0.3 (a vehicle
+         camera has nothing relevant closer, it clips own-structure slivers at
+         the mount), far 2 km (the islands must stay in frame ~700 m out) -->
+    <link name="wamv/camera">
+      <pose relative_to="wamv/base_link">0.5 0 3 0 0.0624188 0</pose>
+      <sensor name="camera" type="camera">
+        <frame_id>wamv/camera_optical</frame_id>
+        <camera>
+          <horizontal_fov>1.047</horizontal_fov>
+          <image>
+            <width>640</width>
+            <height>480</height>
+          </image>
+          <clip>
+            <near>0.3</near>
+            <far>2000</far>
+          </clip>
+        </camera>
+        <always_on>1</always_on>
+        <update_rate>20</update_rate>
+        <visualize>true</visualize>
+        <topic>wamv/image</topic>
+        <enable_metrics>false</enable_metrics>
+      </sensor>
+    </link>
+    <!-- the ROS optical convention twin (z-forward, x-right, y-down), the frame
+         image messages carry - the render view uses the camera link above -->
+    <link name="wamv/camera_optical">
+      <pose relative_to="wamv/camera">0 0 0 -1.57079635 0 -1.57079635</pose>
     </link>
   </model>
 </sdf>
