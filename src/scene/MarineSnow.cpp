@@ -68,7 +68,16 @@ namespace vsgOcean
         // (six vertices) per particle
         auto depthStencil = vsg::DepthStencilState::create();
         depthStencil->depthTestEnable = VK_TRUE;
-        depthStencil->depthWriteEnable = VK_FALSE; // the flakes never occlude
+        // the flakes WRITE depth: the underwater composite derives every pixel's
+        // water transport from the depth buffer, and a flake that does not write
+        // it is transported over the path to whatever sits BEHIND it - near flakes
+        // veiled as if at the wreck's distance, and crushed into the water colour
+        // as the water gets murkier (the snow disappeared with the Jerlov type).
+        // With their own depth the flakes carry their true near path: crisp, lit
+        // specks against the veil, fading only as they actually recede. The
+        // background through a sub-millimetre fleck is transported over the
+        // flake's path instead - one bright two-pixel hole, lost in the speck
+        depthStencil->depthWriteEnable = VK_TRUE;
         depthStencil->depthCompareOp = VK_COMPARE_OP_GREATER; // vsg's reversed depth convention
 
         auto rasterization = vsg::RasterizationState::create();
@@ -114,13 +123,24 @@ namespace vsgOcean
         const auto attenuation = environment.underwaterAttenuation();
         const auto meanAttenuation = (attenuation.x + attenuation.y + attenuation.z) / 3.0f;
 
+        // the snow density the user sets is at the OCEANIC reference: the
+        // water's scattering coefficient IS its suspended particle load, so the
+        // visible flake count follows it - a coastal water shows an actual
+        // blizzard (the backscatter real ROV cameras fight), a clear oceanic
+        // one the sparse deep snow. The square root tames the ~150x span of b
+        // across the Jerlov types into a ~12x count span, saturating at the pool
+        constexpr auto oceanicLoad = 0.0327f; // oceanic I: the mean of b's channels
+        const auto& scattering = environment.underwaterScattering();
+        const auto load = std::sqrt((scattering.x + scattering.y + scattering.z) / (3.0f * oceanicLoad));
+        const auto density = environment.marineSnowDensity() * load;
+
         // the visible flake count follows the density directly: 1.0 density
         // unit is the unit field (4096 flakes). The pool is a shuffled random
         // set, so the first count particles are an unbiased subset, stable and
         // monotone as the density changes - and the vertex work follows the
         // density instead of always covering the whole pool
         const auto visible = static_cast<uint32_t>(std::min(particles_,
-            static_cast<uint32_t>(std::lround(std::max(environment.marineSnowDensity(), 0.0) * 4096.0))));
+            static_cast<uint32_t>(std::lround(std::max(density, 0.0) * 4096.0))));
         draw_->vertexCount = 6 * visible;
         (*uniform_)[0] = vsg::vec4(static_cast<float>(t), visible > 0 ? 1.0f : 0.0f, box_,
                                    static_cast<float>(environment.cloudiness() / 8.0));
