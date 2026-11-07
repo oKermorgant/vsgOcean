@@ -91,14 +91,19 @@ namespace vsgOcean
     {
         for (auto& stream : streams_)
         {
-            // ride the declared mount frame: eye at the frame's origin, looking
-            // ahead along its +X (the 8 m look-ahead is the one assumption of
-            // a vehicle camera view)
+            // ride the declared mount frame: eye at the frame's origin,
+            // looking ahead along its +X, up along its +Z (the whole basis -
+            // a frame up left at the world's Z would level the view to the
+            // horizon and every roll or tilt of the host would show up as an
+            // apparent roll offset; the 8 m look-ahead is the one assumption
+            // of a vehicle camera view). X and Z of a frame are orthogonal, so
+            // the basis never degenerates, whatever the mount pitches to
             if (vsg::dmat4 world; scene_->frameWorldPose(stream.info.frameName, world))
             {
                 const auto lookAt = stream.pipeline->camera()->viewMatrix.cast<vsg::LookAt>();
                 const auto position = world * vsg::dvec3(0.0, 0.0, 0.0);
                 const auto ahead = vsg::normalize(world * vsg::dvec3(1.0, 0.0, 0.0) - position);
+                lookAt->up = vsg::normalize(world * vsg::dvec3(0.0, 0.0, 1.0) - position);
                 lookAt->eye = position;
                 lookAt->center = position + ahead * lookAhead;
             }
