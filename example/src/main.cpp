@@ -681,8 +681,13 @@ int main(int argc, char** argv)
             SensorCamera sensor;
             sensor.info = info;
             const VkExtent2D extent{info.width, info.height};
-            auto camera = vsg::Camera::create(vsg::Perspective::create(info.horizontalFov,
-                                                                       static_cast<double>(info.width) / static_cast<double>(info.height),
+            // the sensor fov is HORIZONTAL and in radians (the SDF convention);
+            // vsg::Perspective takes the VERTICAL fov in degrees - convert through
+            // the aspect (passing the radian value straight would render through
+            // a ~1 deg telescope)
+            const auto aspect = static_cast<double>(info.width) / static_cast<double>(info.height);
+            const auto verticalFovDeg = vsg::degrees(2.0 * std::atan(std::tan(info.horizontalFov * 0.5) / aspect));
+            auto camera = vsg::Camera::create(vsg::Perspective::create(verticalFovDeg, aspect,
                                                                        info.nearClip, info.farClip),
                                               vsg::LookAt::create(vsg::dvec3(0.0, 0.0, 0.0), vsg::dvec3(0.0, 1.0, 0.0), vsg::dvec3(0.0, 0.0, 1.0)),
                                               vsg::ViewportState::create(extent));
