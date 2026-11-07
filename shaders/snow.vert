@@ -51,21 +51,30 @@ void main()
     }
 
     // wrap the drifting particle in a box around the camera: advected from its
-    // base position along the water current, wrapped seamlessly (mod is positive
-    // in GLSL), so the field is endless and follows the view
+    // base position along the water current plus its own slow SETTLING (marine
+    // snow sinks at mm/s in still water, some flakes stay near-neutral and
+    // float), wrapped seamlessly (mod is positive in GLSL), so the field is
+    // endless and follows the view. The base positions are mildly CLUSTERED
+    // towards the box centre - the eye: the field is densest in the near,
+    // lamp-lit metres, and most of a uniform field would sit sub-pixel far away
+    // (a MILD bias only: a strong one packs the first metres so full that the
+    // near flakes cover the whole lens in overlapping white billboards)
     const float box = snow.params.z;
     const float t = snow.params.x;
     const vec3 phase = 6.2831853 * base.yzx + base.www * vec3(0.0, 2.1, 4.2);
     const vec3 frequency = vec3(0.07, 0.09, 0.11) + base.zxy * 0.04;
     const vec3 amplitude = vec3(0.25) + base.xyz * 0.5;
     const vec3 wandering = amplitude * sin(t * frequency + phase);
-    const vec3 drifted = base.xyz * box + snow.current.xyz * t + wandering;
+    const vec3 centred = base.xyz - 0.5;
+    const vec3 clustered = centred * pow(2.0 * abs(centred), vec3(0.25)) + 0.5;
+    const float settling = 0.0005 + 0.0030 * fract(base.w * 7.13); // mm/s, seeded
+    const vec3 drifted = clustered * box + snow.current.xyz * t + wandering - vec3(0.0, 0.0, settling * t);
     const vec3 world = mod(drifted - eye + 0.5 * box, box) - 0.5 * box + eye;
 
     // the flake radius: seeded per particle,
-    // 0.5..12 mm, skewed small (the square of the seed) - most flakes are
+    // 0.4..9 mm, skewed small (the square of the seed) - most flakes are
     // sub-millimetre flecks, the biggest is the rare large floc
-    const float radius = mix(0.0005, 0.012, pow(fract(base.w * 3.71), 2.0));
+    const float radius = mix(0.0004, 0.009, pow(fract(base.w * 3.71), 2.0));
 
     // the quad corner for this vertex, in view space (a camera-facing billboard)
     const vec2 corners[6] = {{-1.0, -1.0}, {1.0, -1.0}, {1.0, 1.0}, {-1.0, -1.0}, {1.0, 1.0}, {-1.0, 1.0}};
@@ -119,6 +128,11 @@ void main()
                * exp(-snow.beam.rgb * d);
     }
 
-    // the flake reflects a fraction of the light that reaches it
-    particleColor = vec4(light * 0.6, fade);
+    // the flake is optically CLOUDY-WHITE: marine snow aggregates carry a high,
+    // spectrally flat albedo, so footage reads them as white specks whatever the
+    // water colour - the light that reaches them sets the brightness, its tint
+    // softened hard towards the dominant channel (a lamp-lit speck blooms white,
+    // not lamp-orange; in the sunlit shallows they are white on the blue veil)
+    const vec3 flake = light * 0.55 + 0.45 * vec3(max(light.r, max(light.g, light.b)));
+    particleColor = vec4(flake, fade);
 }
