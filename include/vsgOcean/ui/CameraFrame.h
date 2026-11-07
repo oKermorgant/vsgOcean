@@ -67,8 +67,11 @@ namespace vsgOcean
 
         explicit CameraFrame(vsg::ref_ptr<vsg::Camera> camera);
 
-        /// whether a programmatic view is currently driving the camera
-        bool active() const { return static_cast<bool>(lookAt_); }
+        /// whether a programmatic view is currently driving the camera: the
+        /// free camera controllers (e.g. HorizonController) defer to it then,
+        /// and it MUST be false when nothing drives - a permanently-true
+        /// return blocks them while this handler ignores the input it captured
+        bool active() const { return hasView_; }
 
         /// the externally driven view; a real move resets the manual offset
         void setProgrammaticView(const vsg::dvec3& eye, const vsg::dvec3& center, const vsg::dvec3& up);
