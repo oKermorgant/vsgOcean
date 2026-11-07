@@ -65,7 +65,14 @@ namespace vsgOcean
         distance_ = distance;
         hasView_ = true;
 
+        // the view FOLLOWS every programmatic update - the manual offsets are
+        // composed inside applyView, so tracking streams and slow camera
+        // flights actually move the view. Without this, the lookAt was only
+        // rewritten on jumps or manual input: a smooth flight under the jump
+        // threshold left the camera at an intermediate pose (a visible skew),
+        // and the Space reset was the only thing re-applying the final view
         if (jumped) reset();
+        else applyView();
     }
 
     void CameraFrame::addLookAround(double yaw, double pitch)
