@@ -242,7 +242,13 @@ vec3 fogged(vec3 color, const vec3 world, const float dist, const float airPath)
     const float seaLevel = env.extent.w;
     const float surfaceBand = smoothstep(1.2, 0.3, abs(world.z - seaLevel));
     const float grazing = 1.0 - smoothstep(0.0, 0.06, abs(world.z - env.eye.z) / dist);
-    const float haze = (1.0 - exp(-env.fog.a * airPath)) * (1.0 - 0.45 * surfaceBand * (1.0 - grazing));
+    // the sea keeps a haze REDUCTION even at grazing (the taper floors at 0.75
+    // instead of returning to full haze): the horizon seam still meets the
+    // sky's own haze band, but the far sea keeps 25% less aerial perspective
+    // than the sky right above it - the sea-sky boundary stays readable instead
+    // of the far field fusing with the sky into one pale band (the "sky-ish far
+    // sea"; the rough-sea mirror damping in ocean.frag works on the same look)
+    const float haze = (1.0 - exp(-env.fog.a * airPath)) * (1.0 - 0.45 * surfaceBand * (1.0 - 0.75 * grazing));
     return mix(color, env.fog.rgb, haze);
 }
 

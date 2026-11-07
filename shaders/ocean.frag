@@ -192,13 +192,19 @@ float foamCoverage()
 // as oily patches. Without the intermediate band there is a spectral gap between
 // the swell (metres-tens of metres) and the capillary band (sub-metre): at mid
 // distance exactly the patch zone appeared.
+
+// the breeze strength of the sea, 0.2 (dead calm) .. ~1.5 (storm): the capillary
+// roughness budget the ripples consume, and the damping of the far sky mirror
+float breeze()
+{
+    const float wind = ocean.direction[0].z;
+    return 0.2 + 0.8 * pow(clamp(wind / 5.0, 0.0, 1.0), 1.5) + clamp((wind - 10.0) / 10.0, 0.0, 0.5)
+         + 0.5 * ocean.amplitude[1].y; // rain plusses the water
+}
+
 vec2 rippleSlope(vec2 p, float t, vec2 foot)
 {
-    // the capillary ripples follow the WIND (less wind = fewer ripples): 1.0 at the
-    // default 5 m/s breeze, a faint 0.2 floor in dead calm (water is never glass), saturated above ~10 m/s.
-    // Rain adds its own capillary roughness (impact-plussed water) on top.
-    const float sea = 0.2 + 0.8 * pow(clamp(ocean.direction[0].z / 5.0, 0.0, 1.0), 1.5) + clamp((ocean.direction[0].z - 10.0) / 10.0, 0.0, 0.5)
-                    + 0.5 * ocean.amplitude[1].y;
+    const float sea = breeze();
     const vec2 wind = normalize(ocean.direction[7].xy + vec2(1e-5, 0.0));
     const mat2 windFrame = mat2(wind.x, -wind.y, wind.y, wind.x);
 
@@ -294,16 +300,24 @@ void main()
     {
         // seen from ABOVE: reflect the sky, transmit the refracted underwater view.
         // The sky mirror fades IN with distance: the near and mid water keeps its
-        // body colour (the sky's pale gradient extends too deep into the surface
-        // otherwise - the horizon-hugging compromise), and only the far field
-        // approaches the full grazing-angle Fresnel reflection
+        // body colour, and the far field approaches the grazing-angle Fresnel
+        // reflection - but DAMPED by the roughness: a real sea's facet spread
+        // throws light outside the view instead of returning a perfect sky
+        // mirror, so the far sea never repeats the sky band right below the
+        // horizon (the horizon keeps its contrast; a dead calm still mirrors)
         vec3 reflected = reflect(-toEye, n);
         reflected.z = abs(reflected.z); // a ray still dipping below the horizon bounces off the next wave
         // an overcast sky is a dim, flat dome: its mirror image darkens the sea instead of
         // veiling the far field in pale grey (the water body dominates under cloud)
         const vec3 reflectedSky = skyColor(reflected, sunDirection, length(fwidth(reflected))) * (1.0 - 0.5 * ocean.sunDirection.w);
         const float viewDistance = length(worldPosition - cameraEye);
-        const float skyWeight = mix(0.15, 1.0, smoothstep(20.0, 300.0, viewDistance));
+        // ...and the mirror itself fades on the far field: the roughened facet
+        // statistics average out over the view path (the haze takes over below
+        // the horizon), so the far sea no longer carries the bright zenith-blue
+        // mirror into the range where the sky itself has already fogged grey -
+        // the sea-sky boundary reads as sea against sky, not sky against sky
+        const float skyWeight = mix(0.15, 1.0 - 0.55 * clamp(breeze() - 0.2, 0.0, 1.3), smoothstep(20.0, 300.0, viewDistance))
+                              * exp(-viewDistance / 3000.0);
 
         // the refracted view into the water: the near-surface volume back-scatters the
         // sunlight in the Jerlov colour over a shallow effective depth (~1.5 m, the
