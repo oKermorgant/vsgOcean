@@ -330,6 +330,7 @@ namespace vsgOcean
           // pipeline's reference; the render view uses the link frame above
           discovered.opticalFrame = sensor->FrameId();
           discovered.topic = sensor->Topic();
+          discovered.updateRate = sensor->UpdateRate();
           discovered.horizontalFov = camera->HorizontalFov().Radian();
           discovered.width = camera->ImageWidth();
           discovered.height = camera->ImageHeight();

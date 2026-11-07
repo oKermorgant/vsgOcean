@@ -49,6 +49,8 @@ namespace vsgOcean
         /// when declared: SDF <frame_id> / URDF gazebo <optical_frame_id>. The
         /// render view convention stays the link frame (x-front, z-up).
         std::string opticalFrame;
+        /// The sensor's own rate [Hz], when declared (SDF <update_rate>).
+        double updateRate = 20.0;
         double horizontalFov = 1.047;
         uint32_t width = 640;
         uint32_t height = 480;

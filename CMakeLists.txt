@@ -120,6 +120,7 @@ set(VSGOCEAN_LIBRARY_SOURCES
     src/core/FftWaves.cpp
     src/core/Wavefield.cpp
     # scene: environment rendering, per-camera render pipelines
+    src/scene/CameraStreams.cpp
     src/scene/OceanSurface.cpp
     src/scene/PresentPass.cpp
     src/scene/RenderPipeline.cpp

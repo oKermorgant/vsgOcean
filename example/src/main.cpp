@@ -10,6 +10,7 @@
 
 #include <vsgOcean/ui/EnvironmentControls.h>
 #include <vsgOcean/scene/RenderPipeline.h>
+#include <vsgOcean/scene/CameraStreams.h>
 #include <vsgOcean/ui/EnvironmentGui.h>
 #include <vsgOcean/ui/HorizonController.h>
 #include <vsgOcean/scene/Scene.h>
@@ -213,19 +214,14 @@ int main(int argc, char** argv)
                       << ", topic " << (camera.topic.empty() ? "-" : camera.topic) << ")" << std::endl;
         }
 
-        // the sensor cameras (created in the windowed path below), one per camera
-        // DISCOVERED in the loaded models (see Scene::cameras): the intrinsics the
-        // model declares, its pipeline, and the annotation pass drawn over its
-        // preview. Declared here because the demo animation references them; the
-        // pipelines stay null in headless
-        struct SensorCamera
-        {
-            vsgOcean::CameraSensor info;
-            vsg::ref_ptr<vsgOcean::RenderPipeline> pipeline;
-            vsg::ref_ptr<vsgOcean::SemanticPass> semantic;
-            vsg::ref_ptr<vsgOcean::SemanticOverlay> semanticOverlay;
-        };
-        std::vector<SensorCamera> sensorCameras;
+        // the sensor cameras (created in the windowed path below, one per camera
+        // DISCOVERED in the loaded models): the CameraStreams object owns the
+        // pipelines and their ride; this demo keeps only the per-camera semantic
+        // annotation (its own feature). Declared here so the demo animation
+        // references them; everything stays null in headless
+        vsg::ref_ptr<vsgOcean::CameraStreams> sensorCameras;
+        std::vector<vsg::ref_ptr<vsgOcean::SemanticPass>> sensorSemantic;
+        std::vector<vsg::ref_ptr<vsgOcean::SemanticOverlay>> sensorSemanticOverlay;
 
         // the floating turbine's heave state lives in the pose computation header
         // (DemoPoses.h), with the rest of the demo kinematics
@@ -244,21 +240,6 @@ int main(int argc, char** argv)
                 }
             }
 
-            // the sensor cameras ride their model's frame chain: eye at the camera
-            // frame's origin, looking ahead along its +X. The mount and any built-in
-            // tilt are the MODEL's data (the camera block of its SDF) - this demo's
-            // only viewpoint assumption is the 8 m look-ahead distance
-            for (auto& sensor : sensorCameras)
-            {
-                if (vsg::dmat4 world; vsg_scene->frameWorldPose(sensor.info.frameName, world))
-                {
-                    const auto lookAt = sensor.pipeline->camera()->viewMatrix.cast<vsg::LookAt>();
-                    const vsg::dvec3 position = world * vsg::dvec3(0.0, 0.0, 0.0);
-                    const vsg::dvec3 ahead = vsg::normalize(world * vsg::dvec3(1.0, 0.0, 0.0) - position);
-                    lookAt->eye = position;
-                    lookAt->center = position + ahead * 8.0;
-                }
-            }
 
             // the internal frames' joint poses
             for (const auto& [model, joint] : vsgOceanExample::DemoPoses::animatedJoints())
@@ -673,31 +654,14 @@ int main(int argc, char** argv)
         const auto depthFormat = window->depthFormat();
 
         // the sensor cameras DISCOVERED in the loaded models: any model declaring
-        // a camera sensor gets one here, with the intrinsics IT declares (fov,
-        // image size, clip planes) - no name to match, no mount to reproduce in
-        // code. The [c] key cycles their previews one at a time
-        for (const auto& info : vsg_scene->cameras())
-        {
-            SensorCamera sensor;
-            sensor.info = info;
-            const VkExtent2D extent{info.width, info.height};
-            // the sensor fov is HORIZONTAL and in radians (the SDF convention);
-            // vsg::Perspective takes the VERTICAL fov in degrees - convert through
-            // the aspect (passing the radian value straight would render through
-            // a ~1 deg telescope)
-            const auto aspect = static_cast<double>(info.width) / static_cast<double>(info.height);
-            const auto verticalFovDeg = vsg::degrees(2.0 * std::atan(std::tan(info.horizontalFov * 0.5) / aspect));
-            auto camera = vsg::Camera::create(vsg::Perspective::create(verticalFovDeg, aspect,
-                                                                       info.nearClip, info.farClip),
-                                              vsg::LookAt::create(vsg::dvec3(0.0, 0.0, 0.0), vsg::dvec3(0.0, 1.0, 0.0), vsg::dvec3(0.0, 0.0, 1.0)),
-                                              vsg::ViewportState::create(extent));
-            sensor.pipeline = vsgOcean::RenderPipeline::create(vsg_scene, device, camera, extent, colorFormat, depthFormat);
-            sensorCameras.push_back(std::move(sensor));
-        }
-        controls->cameraCount = static_cast<int>(sensorCameras.size()); // the [c] cycle range
+        // a camera sensor gets a pipeline here, with the intrinsics IT declares -
+        // the CameraStreams owns the pipelines and their per-frame ride. The [c]
+        // key cycles the previews one at a time
+        sensorCameras = vsgOcean::CameraStreams::create(vsg_scene, device, colorFormat, depthFormat);
+        sensorCameras->sync();
+        controls->cameraCount = static_cast<int>(sensorCameras->size()); // the [c] cycle range
 
-        std::vector<std::pair<std::string, vsg::ref_ptr<vsg::ImageView>>> cameraViews; // labelled by frame name
-        for (auto& sensor : sensorCameras) cameraViews.emplace_back(sensor.info.frameName, sensor.pipeline->outputView());
+        const auto cameraViews = sensorCameras->views(); // labelled by frame name
 
         // the semantic annotation pass: the models rendered as per-pixel IDs (the
         // ground truth for dataset generation - capture() reads it back). Built by
@@ -710,16 +674,16 @@ int main(int argc, char** argv)
         // the sensor cameras carry their own annotation: the same semantic pass
         // from their camera, drawn over their composited image, so the R key
         // switches the previews to the semantic view as well
-        for (auto& sensor : sensorCameras)
+        for (const auto& stream : sensorCameras->streams())
         {
-            const VkExtent2D extent{sensor.info.width, sensor.info.height};
-            auto pass = vsgOcean::SemanticPass::create(vsg_scene, device, sensor.pipeline->camera(), extent);
+            const VkExtent2D extent{stream.info.width, stream.info.height};
+            auto pass = vsgOcean::SemanticPass::create(vsg_scene, device, stream.pipeline->camera(), extent);
             if (pass && pass->modelNames().empty()) pass = {};
             if (pass)
             {
-                sensor.semanticOverlay = vsgOcean::SemanticOverlay::create(pass, extent);
-                sensor.pipeline->compositeRenderGraph()->addChild(sensor.semanticOverlay);
-                sensor.semantic = std::move(pass);
+                sensorSemanticOverlay.push_back(vsgOcean::SemanticOverlay::create(pass, extent));
+                stream.pipeline->compositeRenderGraph()->addChild(sensorSemanticOverlay.back());
+                sensorSemantic.push_back(std::move(pass));
             }
         }
 
@@ -743,14 +707,10 @@ int main(int argc, char** argv)
         // the sensor pipelines render into the same command graph, before the window
         // pass (their composited images are sampled by the GUI previews). Their draws
         // are masked out each frame while the previews are off screen (see the loop)
-        std::vector<vsg::ref_ptr<vsg::RenderGraph>> sensorGraphs;
-        for (const auto& sensor : sensorCameras)
-        {
-            if (sensor.semantic) sensorGraphs.push_back(sensor.semantic->renderGraph());
-            sensorGraphs.push_back(sensor.pipeline->sceneRenderGraph());
-            sensorGraphs.push_back(sensor.pipeline->surfaceRenderGraph());
-            sensorGraphs.push_back(sensor.pipeline->compositeRenderGraph());
-        }
+        // the streams' graphs (kept in the record order: scene, surface,
+        // composite per camera), then their semantic passes
+        std::vector<vsg::ref_ptr<vsg::RenderGraph>> sensorGraphs{sensorCameras->renderGraphs()};
+        for (auto& pass : sensorSemantic) sensorGraphs.push_back(pass->renderGraph());
         commandGraph->children.insert(commandGraph->children.end() - 1, sensorGraphs.begin(), sensorGraphs.end());
         viewer->assignRecordAndSubmitTaskAndPresentation({commandGraph});
 
@@ -852,19 +812,11 @@ int main(int argc, char** argv)
             // demo: update the model poses and the link poses for this frame
             demoFrame(t);
 
-            // refresh the sensor pipelines with their own cameras (each computes its
-            // own submersion, so the ROV camera renders underwater). The refresh is
-            // cheap and keeps their state current, so a re-shown preview is right in
-            // the first frame; only the expensive scene renders are skipped for the
-            // cameras that are off screen - the [c] cycle shows ONE at a time. The
-            // camera widget is INDEPENDENT of the tuning panel (it sits in the corner)
-            auto activeCamera = static_cast<size_t>(std::max(controls->cameraIndex, 0));
-            if (!guiBuilt || controls->cameraIndex >= static_cast<int>(sensorCameras.size())) activeCamera = sensorCameras.size();
-            for (size_t i = 0; i < sensorCameras.size(); ++i)
-            {
-                sensorCameras[i].pipeline->setEnabled(guiBuilt && i == activeCamera);
-                sensorCameras[i].pipeline->update(vsg_scene, sensorCameras[i].pipeline->camera().get());
-            }
+            // the camera pipelines refresh rides their mounts in demoFrame; here
+            // only the render gate: the [c] cycle shows ONE preview at a time and
+            // none while the GUI is absent. The camera widget is INDEPENDENT of
+            // the tuning panel (it sits in the corner)
+            sensorCameras->update(guiBuilt ? controls->cameraIndex : -1);
 
             // the semantic annotation view (the R key): the pass renders only
             // while a semantic mode is on, the overlay culls its triangle while
@@ -886,12 +838,13 @@ int main(int argc, char** argv)
 
             // the sensor cameras' annotation follows the same mode, and renders
             // only for the camera the [c] cycle has on screen
-            for (size_t i = 0; i < sensorCameras.size(); ++i)
+            const auto activeCamera = static_cast<size_t>(std::max(controls->cameraIndex, 0));
+            for (size_t i = 0; i < sensorSemantic.size(); ++i)
             {
                 const bool active = guiBuilt && i == activeCamera;
-                if (sensorCameras[i].semanticOverlay) sensorCameras[i].semanticOverlay->setMode(active ? controls->semanticMode : 0);
-                if (sensorCameras[i].semantic) sensorCameras[i].semantic->setEnabled(active && controls->semanticMode != 0);
-                if (active && controls->semanticMode != 0 && sensorCameras[i].semantic) sensorCameras[i].semantic->update();
+                if (sensorSemanticOverlay[i]) sensorSemanticOverlay[i]->setMode(active ? controls->semanticMode : 0);
+                if (sensorSemantic[i]) sensorSemantic[i]->setEnabled(active && controls->semanticMode != 0);
+                if (active && controls->semanticMode != 0 && sensorSemantic[i]) sensorSemantic[i]->update();
             }
 
             viewer->recordAndSubmit();
