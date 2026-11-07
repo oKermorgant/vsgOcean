@@ -127,14 +127,16 @@ namespace vsgOcean
         {
             vsg::dmat4 chain{};
             if (!frameChain(frameName, chain)) return false;
-            pose = chain * worldOfModel;
+            // vsg multiplication: the RIGHT factor applies first, so the model's
+            // world pose applies AFTER the frame chain (points start in the frame)
+            pose = worldOfModel * chain;
             return true;
         }
 
         for (const auto& [modelName, submodel] : models_)
         {
             (void)modelName;
-            if (submodel->frameWorldPose(frameName, submodel->matrix * worldOfModel, pose)) return true;
+            if (submodel->frameWorldPose(frameName, worldOfModel * submodel->matrix, pose)) return true;
         }
         return false;
     }
@@ -151,7 +153,9 @@ namespace vsgOcean
 
         vsg::dmat4 parentChain{};
         if (!frameChain(parentName, parentChain)) return false;
-        chain = frames_.at(frameName)->matrix * parentChain;
+        // vsg multiplication: the RIGHT factor applies first, so the frame's own
+        // pose applies before its parent's (points start in the child frame)
+        chain = parentChain * frames_.at(frameName)->matrix;
         return true;
     }
 
