@@ -328,9 +328,7 @@ namespace vsgOcean
           discovered.frameName = link->Name();
           // the optical frame (ROS convention) is declared for the image
           // pipeline's reference; the render view uses the link frame above
-          const auto opticalFrame = sensor->FrameId();
-          if (!opticalFrame.empty() && opticalFrame != discovered.frameName)
-            vsg::info("vsgOcean::SDFLoader - camera ", discovered.frameName, " reports optical frame ", opticalFrame);
+          discovered.opticalFrame = sensor->FrameId();
           discovered.topic = sensor->Topic();
           discovered.horizontalFov = camera->HorizontalFov().Radian();
           discovered.width = camera->ImageWidth();

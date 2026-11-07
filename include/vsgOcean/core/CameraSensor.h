@@ -45,6 +45,10 @@ namespace vsgOcean
         std::string frameName;
         /// The sensor's data topic, when declared (e.g. "bluerov2/image").
         std::string topic;
+        /// The ROS optical frame carrying the images (x right, y down, z forward)
+        /// when declared: SDF <frame_id> / URDF gazebo <optical_frame_id>. The
+        /// render view convention stays the link frame (x-front, z-up).
+        std::string opticalFrame;
         double horizontalFov = 1.047;
         uint32_t width = 640;
         uint32_t height = 480;
