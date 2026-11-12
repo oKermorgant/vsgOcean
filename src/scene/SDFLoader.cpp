@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 </editor-fold> */
 
+#include <vsg/io/Path.h>
 #include <vsgOcean/scene/SDFLoader.h>
 #include <vsgOcean/core/UriResolver.h>
 
@@ -429,6 +430,79 @@ namespace vsgOcean
       return meshPaths;
     }
 
+
+	bool loadScene(const sdf::Root &root, const vsg::ref_ptr<Scene>& scene, vsg::ref_ptr<vsg::Options> options,
+				   const UriResolver &resolver,
+				   const vsg::Path &baseDir = {})
+	{
+	  const auto addSdfModel = [&](const sdf::Model& sdfModel)
+	  {
+		if (auto model = loadModelFromSdf(sdfModel, baseDir, resolver, options))
+		{
+		  scene->addModel(model);
+		}
+	  };
+
+	  for (size_t w = 0; w < root.WorldCount(); ++w)
+	  {
+		const sdf::World* world = root.WorldByIndex(w);
+
+		// geolocation of the scene, when the world provides spherical coordinates
+		if (const auto* spherical = world->SphericalCoordinates())
+		{
+		  scene->environment()->setLatitude(spherical->LatitudeReference().Degree());
+		  scene->environment()->setLongitude(spherical->LongitudeReference().Degree());
+		}
+
+		// world lights: static lights placed in the world frame
+		for (size_t li = 0; li < world->LightCount(); ++li)
+		{
+		  if (const sdf::Light* light = world->LightByIndex(li))
+		  {
+			if (auto lightNode = buildLight(*light)) scene->world()->addChild(lightNode);
+		  }
+		}
+
+		for (size_t m = 0; m < world->ModelCount(); ++m)
+		{
+		  auto model = *world->ModelByIndex(m);
+		  addSdfModel(*world->ModelByIndex(m));
+		}
+	  }
+
+	  // standalone model SDF files (no world element)
+	  if (const sdf::Model* model = root.Model())
+	  {
+		addSdfModel(*model);
+	  }
+
+	  return not scene->world()->children.empty();
+	}
+
+
+	void loadSceneFromString(const std::string& sdfString, const vsg::ref_ptr<Scene>& scene, vsg::ref_ptr<vsg::Options> options)
+	{
+	  sdf::Root root;
+	  const UriResolver resolver;
+	  sdf::setFindCallback([&resolver](const std::string &file){return resolver.resolve(file);});
+	  const auto errors = root.LoadSdfString(sdfString);
+	  if (!errors.empty())
+	  {
+		vsg::warn("Failed to read SDF from string");
+		for (const auto& error : errors)
+		{
+		  vsg::warn("  Error: ", error.Message());
+		}
+		return;
+	  }
+
+	  if (!loadScene(root, scene, options, resolver))
+	  {
+		vsg::warn("No model found in SDF from string");
+	  }
+	}
+
+
     void loadScene(const vsg::Path& sdfPath, const vsg::ref_ptr<Scene>& scene, vsg::ref_ptr<vsg::Options> options)
     {
       sdf::Root root;
@@ -445,49 +519,7 @@ namespace vsgOcean
         return;
       }
 
-      const auto baseDir = vsg::filePath(sdfPath);
-      const auto addSdfModel = [&](const sdf::Model& sdfModel)
-      {
-        if (auto model = loadModelFromSdf(sdfModel, baseDir, resolver, options))
-        {
-          scene->addModel(model);
-        }
-      };
-
-      for (size_t w = 0; w < root.WorldCount(); ++w)
-      {
-        const sdf::World* world = root.WorldByIndex(w);
-
-        // geolocation of the scene, when the world provides spherical coordinates
-        if (const auto* spherical = world->SphericalCoordinates())
-        {
-          scene->environment()->setLatitude(spherical->LatitudeReference().Degree());
-          scene->environment()->setLongitude(spherical->LongitudeReference().Degree());
-        }
-
-        // world lights: static lights placed in the world frame
-        for (size_t li = 0; li < world->LightCount(); ++li)
-        {
-          if (const sdf::Light* light = world->LightByIndex(li))
-          {
-            if (auto lightNode = buildLight(*light)) scene->world()->addChild(lightNode);
-          }
-        }
-
-        for (size_t m = 0; m < world->ModelCount(); ++m)
-        {
-          auto model = *world->ModelByIndex(m);
-          addSdfModel(*world->ModelByIndex(m));
-        }
-      }
-
-      // standalone model SDF files (no world element)
-      if (const sdf::Model* model = root.Model())
-      {
-        addSdfModel(*model);
-      }
-
-      if (scene->world()->children.empty())
+	  if (!loadScene(root, scene, options, resolver, vsg::filePath(sdfPath)))
       {
         vsg::warn("No model found in SDF: ", sdfPath);
       }

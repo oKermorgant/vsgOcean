@@ -34,6 +34,15 @@ namespace vsgOcean
     /// is applied to the scene's environment. Mesh URIs are resolved to absolute filesystem
     /// paths before loading with vsg::read().
     VSG_OCEAN_EXPORT void loadScene(const vsg::Path& sdfPath, const vsg::ref_ptr<Scene>& scene, vsg::ref_ptr<vsg::Options> options);
+
+	/// Load an SDF string (world or standalone model) into the given Scene.
+    /// Every SDF model becomes a vsgOcean::Model attached to the scene's world model
+    /// (nested SDF models become submodels). Each link becomes a named, registered Frame -
+    /// settable at runtime via Scene::setPose() - holding its visuals under fixed poses
+    /// resolved with SDF semantic poses. Geolocation from the world's spherical coordinates
+    /// is applied to the scene's environment. Mesh URIs are resolved to absolute filesystem
+    /// paths before loading with vsg::read().
+	VSG_OCEAN_EXPORT void loadSceneFromString(const std::string& sdfString, const vsg::ref_ptr<Scene>& scene, vsg::ref_ptr<vsg::Options> options);
 }
 
 #endif // VSGOCEAN_WITH_SDF
